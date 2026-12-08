@@ -113,4 +113,146 @@ This is a separate offline experiment on the [FI-2010](https://etsin.fairdata.fi
 | Majority-class baseline (always "stationary") | 0.248 | 0.591 |
 | **MLP (this project)** | **0.410** | 0.425 |
 
-Stationary is the majority class, making up 59% of the test set. Class weighting trades some accuracy for much better results on the rarer upward and downward classes, which
+Stationary is the majority class, making up 59% of the test set. Class weighting trades some accuracy for much better results on the rarer upward and downward classes, which macro-F1 rewards. These are single-run results on fold 1.
+
+**Reproduce** (the dataset isn't included in this repository):
+
+```bash
+python ml/prepare_fi2010.py --fold 1 --horizon 10
+python ml/train_mlp.py --fold 1 --horizon 10
+```
+
+---
+
+## Run it locally
+
+**Requirements:** Python 3.10+, Node.js (current LTS), and Git.
+
+**1. Start the API** from the `matchsim` folder:
+
+```bash
+python -m pip install -r requirements.txt
+python -m uvicorn api.main:app --reload --port 8000
+```
+
+**2. Start the frontend** in a second terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+**3. Open** http://localhost:5173. The header should say **live**.
+
+**Try it:** place a sell limit at `500` for `10`. Then place a market buy for `4`. You should see a trade of 4 at 500, and the book should show 6 at 500.
+
+To run the ML scripts and tests, also install `pytest httpx numpy pandas torch scikit-learn`.
+
+---
+
+## API
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/orders` | Place a limit or market order |
+| `DELETE` | `/orders/{order_id}` | Cancel a resting order |
+| `GET` | `/book?levels=10` | Best bid, best ask, and depth (1 to 50 levels) |
+| `GET` | `/trades` | The last 100 trades |
+| `WS` | `/ws` | A snapshot on connect, then an update after every order or cancellation |
+
+| Status | Meaning |
+|---|---|
+| `201` | Order accepted |
+| `400` | The engine rejected the order |
+| `404` | Order not found, or already filled or cancelled |
+| `422` | Invalid input, such as a limit order without a price |
+
+<details>
+<summary>Example requests and responses</summary>
+
+Place a sell limit order:
+
+```bash
+curl -X POST http://localhost:8000/orders \
+  -H "Content-Type: application/json" \
+  -d '{"side": "sell", "type": "limit", "price": 500, "quantity": 10}'
+```
+
+```json
+{ "order_id": 1, "trades": [] }
+```
+
+Place a market buy for 4:
+
+```bash
+curl -X POST http://localhost:8000/orders \
+  -H "Content-Type: application/json" \
+  -d '{"side": "buy", "type": "market", "quantity": 4}'
+```
+
+```json
+{
+  "order_id": 2,
+  "trades": [
+    { "buy_order_id": 2, "sell_order_id": 1, "price": 500, "quantity": 4 }
+  ]
+}
+```
+
+WebSocket update, sent to every connected client:
+
+```json
+{
+  "type": "update",
+  "book": { "best_bid": null, "best_ask": 500, "bids": [], "asks": [[500, 6]] },
+  "trades": [
+    { "buy_order_id": 2, "sell_order_id": 1, "price": 500, "quantity": 4 }
+  ]
+}
+```
+
+</details>
+
+---
+
+## Limitations and next steps
+
+| Limitation | Planned change |
+|---|---|
+| Orders are lost on restart | Persist orders and trades in SQLite or PostgreSQL |
+| No authentication, so anyone can cancel any order | Per-user accounts with ownership checks |
+| One process holds the book, so it can't scale horizontally | Move matching into a dedicated service with shared storage |
+| Order history is kept in the browser and clears on refresh | Store order history on the server |
+| The ML model doesn't interact with the engine | A trading agent that places orders through the API |
+| The model sees one snapshot at a time, with no history | A windowed sequence model (1D CNN or LSTM) |
+| No automated frontend tests | Component tests for the order form and order table |
+
+---
+
+## Project structure
+
+```
+matchsim/
+├── api/                 FastAPI app: HTTP routes and WebSocket feed
+├── engine/              Order book and matching logic
+├── tests/               Engine and API test suites
+├── ml/                  FI-2010 data preparation and MLP training
+├── frontend/
+│   └── src/
+│       ├── App.tsx      Layout, order form, and order table
+│       ├── charts.tsx   Price chart, depth chart, and market stats
+│       ├── market.ts    API calls and the live WebSocket hook
+│       └── types.ts     Shared data types
+├── docs/                Screenshots
+├── bench.py             Throughput benchmark
+└── requirements.txt     Backend dependencies
+```
+
+---
+
+<div align="center">
+
+Built by **Gunjan Khatri** · [LinkedIn](https://www.linkedin.com/in/gunjan-khatri-29251b372) · [Email](mailto:gunjan2020khatri@gmail.com)
+
+</div>
